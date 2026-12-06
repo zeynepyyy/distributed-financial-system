@@ -11,6 +11,11 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./init-scripts:/docker-entrypoint-initdb.d
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1024M
     networks:
       - financial-net
     healthcheck:
@@ -38,6 +43,11 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_NUM_PARTITIONS: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1024M
     networks:
       - financial-net
     healthcheck:
@@ -60,6 +70,11 @@ services:
       CONFIG_STORAGE_REPLICATION_FACTOR: 1
       OFFSET_STORAGE_REPLICATION_FACTOR: 1
       STATUS_STORAGE_REPLICATION_FACTOR: 1
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
     networks:
       - financial-net
     depends_on:
@@ -76,6 +91,11 @@ services:
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
     networks:
       - financial-net
     healthcheck:
@@ -83,6 +103,95 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+
+  # Horizontal Scaling: Wallet Service Node 1 (cgroups isolated)
+  wallet-service-1:
+    image: financial-wallet-service:latest
+    container_name: wallet-service-1
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://financial-postgres:5432/financial_db
+      SPRING_DATA_REDIS_HOST: financial-redis
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: financial-kafka:29092
+      JAVA_OPTS: "-Xms256m -Xmx512m"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 640M
+    networks:
+      - financial-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  # Horizontal Scaling: Wallet Service Node 2 (cgroups isolated)
+  wallet-service-2:
+    image: financial-wallet-service:latest
+    container_name: wallet-service-2
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://financial-postgres:5432/financial_db
+      SPRING_DATA_REDIS_HOST: financial-redis
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: financial-kafka:29092
+      JAVA_OPTS: "-Xms256m -Xmx512m"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 640M
+    networks:
+      - financial-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  # Nginx Load Balancer distributing requests across Wallet Service Cluster
+  wallet-load-balancer:
+    image: nginx:1.25-alpine
+    container_name: financial-load-balancer
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
+    networks:
+      - financial-net
+    depends_on:
+      - wallet-service-1
+      - wallet-service-2
+
+  # Saga Payment Orchestrator (cgroups isolated)
+  payment-orchestrator:
+    image: financial-payment-orchestrator:latest
+    container_name: financial-payment-orchestrator
+    ports:
+      - "8082:8082"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://financial-postgres:5432/financial_db
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: financial-kafka:29092
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 640M
+    networks:
+      - financial-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
 
   prometheus:
     image: prom/prometheus:v2.51.0

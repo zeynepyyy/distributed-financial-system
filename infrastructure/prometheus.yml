@@ -3,10 +3,10 @@ global:
   evaluation_interval: 2s
 
 scrape_configs:
-  - job_name: 'wallet-service'
+  - job_name: 'wallet-service-cluster'
     metrics_path: '/actuator/prometheus'
     static_configs:
-      - targets: ['financial-wallet-service:8081']
+      - targets: ['wallet-service-1:8081', 'wallet-service-2:8081']
 
   - job_name: 'payment-orchestrator'
     metrics_path: '/actuator/prometheus'
