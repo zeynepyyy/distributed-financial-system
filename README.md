@@ -1,4 +1,4 @@
-# Yüksek Eşzamanlı Dağıtık Finansal Sistemlerde Başarım Analizi (TÜBİTAK 2209)
+# Yüksek Eşzamanlı Dağıtık Finansal Sistemlerde Başarım Analizi 
 
 Bu proje; mikroservis mimarilerinde **Dual-Write** ve **Eşzamanlı Çift Harcama (Race Condition / Double Spending)** problemlerini çözmek, **Saga Orkestrasyonu**, **Debezium WAL CDC destekli Transactional Outbox** ve **Dağıtık Kilit Mekanizmalarının** (**JPA Optimistic, PostgreSQL Pessimistic, Redis Redlock**) başarım sınırlarını deneysel olarak kıyaslamak amacıyla geliştirilmiştir.
 
