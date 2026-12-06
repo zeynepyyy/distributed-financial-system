@@ -3,8 +3,10 @@ package com.financial.system.wallet.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.financial.system.wallet.entity.OutboxEvent;
+import com.financial.system.wallet.entity.ProcessedEvent;
 import com.financial.system.wallet.entity.Wallet;
 import com.financial.system.wallet.repository.OutboxEventRepository;
+import com.financial.system.wallet.repository.ProcessedEventRepository;
 import com.financial.system.wallet.repository.WalletRepository;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
@@ -28,14 +30,17 @@ public class WalletLockService {
 
     private final WalletRepository walletRepository;
     private final OutboxEventRepository outboxEventRepository;
+    private final ProcessedEventRepository processedEventRepository;
     private final RedissonClient redissonClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public WalletLockService(WalletRepository walletRepository,
                              OutboxEventRepository outboxEventRepository,
+                             ProcessedEventRepository processedEventRepository,
                              RedissonClient redissonClient) {
         this.walletRepository = walletRepository;
         this.outboxEventRepository = outboxEventRepository;
+        this.processedEventRepository = processedEventRepository;
         this.redissonClient = redissonClient;
     }
 
@@ -187,5 +192,72 @@ public class WalletLockService {
         } catch (JsonProcessingException e) {
             throw new RuntimeException("Failed to serialize outbox payload", e);
         }
+    }
+
+    // ==========================================
+    // 5. IDEMPOTENT CONSUMER + TRANSACTIONAL OUTBOX (Effectively-Once Guarantee)
+    // ==========================================
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public boolean processIdempotentReserve(String paymentId, String userId, BigDecimal amount) {
+        String idempotencyKey = paymentId + ":RESERVE_BALANCE";
+        if (processedEventRepository.existsById(idempotencyKey)) {
+            log.warn("[IDEMPOTENCY GUARD] Duplicate RESERVE_BALANCE ignored for key: {}", idempotencyKey);
+            return false; // Already processed!
+        }
+
+        Wallet wallet = walletRepository.findByUserIdWithPessimisticLock(userId)
+                .orElseThrow(() -> new IllegalArgumentException("Wallet not found for user: " + userId));
+
+        if (wallet.getBalance().compareTo(amount) < 0) {
+            throw new IllegalStateException("Insufficient balance. Current: " + wallet.getBalance() + ", Requested: " + amount);
+        }
+
+        wallet.setBalance(wallet.getBalance().subtract(amount));
+        walletRepository.save(wallet);
+        processedEventRepository.saveAndFlush(new ProcessedEvent(idempotencyKey, paymentId, "RESERVE_BALANCE"));
+
+        try {
+            String payloadJson = objectMapper.writeValueAsString(Map.of(
+                    "paymentId", paymentId,
+                    "userId", userId,
+                    "amount", amount,
+                    "remainingBalance", wallet.getBalance(),
+                    "timestamp", Instant.now().toString()
+            ));
+            outboxEventRepository.save(new OutboxEvent("wallet", userId, "BALANCE_RESERVED", payloadJson));
+        } catch (JsonProcessingException e) {
+            throw new RuntimeException("Failed to serialize outbox payload", e);
+        }
+        return true;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public boolean processIdempotentRefund(String paymentId, String userId, BigDecimal amount) {
+        String idempotencyKey = paymentId + ":REFUND_BALANCE";
+        if (processedEventRepository.existsById(idempotencyKey)) {
+            log.warn("[IDEMPOTENCY GUARD] Duplicate REFUND_BALANCE ignored for key: {}", idempotencyKey);
+            return false; // Already refunded!
+        }
+
+        Wallet wallet = walletRepository.findByUserIdWithPessimisticLock(userId)
+                .orElseThrow(() -> new IllegalArgumentException("Wallet not found for user: " + userId));
+
+        wallet.setBalance(wallet.getBalance().add(amount));
+        walletRepository.save(wallet);
+        processedEventRepository.saveAndFlush(new ProcessedEvent(idempotencyKey, paymentId, "REFUND_BALANCE"));
+
+        try {
+            String payloadJson = objectMapper.writeValueAsString(Map.of(
+                    "paymentId", paymentId,
+                    "userId", userId,
+                    "amount", amount,
+                    "remainingBalance", wallet.getBalance(),
+                    "timestamp", Instant.now().toString()
+            ));
+            outboxEventRepository.save(new OutboxEvent("wallet", userId, "BALANCE_REFUNDED", payloadJson));
+        } catch (JsonProcessingException e) {
+            throw new RuntimeException("Failed to serialize outbox payload", e);
+        }
+        return true;
     }
 }

@@ -40,8 +40,12 @@ public class WalletKafkaConsumer {
 
             if ("RESERVE_BALANCE".equals(cmd)) {
                 try {
-                    // Deduct balance with Pessimistic Locking
-                    walletLockService.deductWithPessimisticLock(userId, amount);
+                    // Idempotent + Pessimistic Lock + Transactional Outbox in ONE ACID transaction
+                    boolean newlyProcessed = walletLockService.processIdempotentReserve(paymentId, userId, amount);
+                    if (!newlyProcessed) {
+                        log.warn("[Wallet Kafka Duplicate] Skipping already processed RESERVE_BALANCE for Payment {}", paymentId);
+                        return;
+                    }
                     log.info("[Wallet Balance Reserved] Successfully deducted {} for Payment {}", amount, paymentId);
 
                     sendEvent("wallet-events", paymentId, Map.of(
@@ -62,8 +66,12 @@ public class WalletKafkaConsumer {
                 }
 
             } else if ("REFUND_BALANCE".equals(cmd)) {
-                // Compensating Transaction
-                walletLockService.refundWithPessimisticLock(userId, amount);
+                // Idempotent Compensating Transaction
+                boolean newlyRefunded = walletLockService.processIdempotentRefund(paymentId, userId, amount);
+                if (!newlyRefunded) {
+                    log.warn("[Wallet Kafka Duplicate] Skipping already processed REFUND_BALANCE for Payment {}", paymentId);
+                    return;
+                }
                 log.info("[Wallet Balance Compensated] Refunded {} for Payment {}", amount, paymentId);
 
                 sendEvent("wallet-events", paymentId, Map.of(
