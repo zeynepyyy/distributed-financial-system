@@ -1,0 +1,23 @@
+# Maven & Java build outputs
+target/
+*.jar
+*.war
+*.ear
+*.class
+*.log
+
+# IDE & Editor files
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Local test & scratch outputs
+*.tmp
+*.bak
